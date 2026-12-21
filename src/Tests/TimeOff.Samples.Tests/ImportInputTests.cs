@@ -34,6 +34,19 @@ namespace TimeOff.Samples.Tests
         }
 
         [TestMethod]
+        public void AcceptsRepeatedPairsInInputOrder()
+        {
+            var later = JsonNode.Parse(ValidRecord).AsObject();
+            later["availableBalanceHours"] = 112;
+            var inputs = Program.ParseInputJson($"[{ValidRecord},{later}]");
+            Assert.AreEqual(2, inputs.Count);
+            Assert.AreEqual(inputs[0].AgentId, inputs[1].AgentId);
+            Assert.AreEqual(inputs[0].TimeOffTypeId, inputs[1].TimeOffTypeId);
+            Assert.AreEqual(104m, inputs[0].AvailableBalanceHours);
+            Assert.AreEqual(112m, inputs[1].AvailableBalanceHours);
+        }
+
+        [TestMethod]
         [DataRow("2026-10-03T11:00:00")]
         [DataRow("2026-10-03T11:00:00+00:00")]
         [DataRow("2026-10-03T11:00:00z")]
@@ -43,6 +56,27 @@ namespace TimeOff.Samples.Tests
             var record = JsonNode.Parse(ValidRecord).AsObject();
             record["timeOffBalanceSyncedThroughOn"] = watermark;
             Assert.ThrowsException<ArgumentException>(() => Program.ParseInputJson($"[{record}]"));
+        }
+
+        [TestMethod]
+        [DataRow(-1)]
+        [DataRow(0)]
+        public void AcceptsPastAndCurrentWatermarks(int dayOffset)
+        {
+            var watermark = DateTime.UtcNow.AddDays(dayOffset).ToString("O");
+            var record = JsonNode.Parse(ValidRecord).AsObject();
+            record["timeOffBalanceSyncedThroughOn"] = watermark;
+            var input = Program.ParseInputJson($"[{record}]").Single();
+            Assert.AreEqual(watermark, input.TimeOffBalanceSyncedThroughOn);
+        }
+
+        [TestMethod]
+        public void RejectsFutureWatermark()
+        {
+            var record = JsonNode.Parse(ValidRecord).AsObject();
+            record["timeOffBalanceSyncedThroughOn"] = DateTime.UtcNow.AddDays(1).ToString("O");
+            var exception = Assert.ThrowsException<ArgumentException>(() => Program.ParseInputJson($"[{record}]"));
+            StringAssert.Contains(exception.Message, "future");
         }
 
         [TestMethod]
@@ -82,6 +116,23 @@ namespace TimeOff.Samples.Tests
             try
             {
                 await File.WriteAllTextAsync(filename, $"[{ValidRecord},{{}}]");
+                Assert.AreEqual(2, await Program.Main(new[] { filename }));
+            }
+            finally
+            {
+                File.Delete(filename);
+            }
+        }
+
+        [TestMethod]
+        public async Task FutureLaterRecordFailsBeforeAuthentication()
+        {
+            var record = JsonNode.Parse(ValidRecord).AsObject();
+            record["timeOffBalanceSyncedThroughOn"] = DateTime.UtcNow.AddDays(1).ToString("O");
+            var filename = Path.Combine(Path.GetTempPath(), $"wem-import-{Guid.NewGuid():N}.json");
+            try
+            {
+                await File.WriteAllTextAsync(filename, $"[{ValidRecord},{record}]");
                 Assert.AreEqual(2, await Program.Main(new[] { filename }));
             }
             finally

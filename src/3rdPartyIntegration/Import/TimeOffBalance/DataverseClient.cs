@@ -82,8 +82,6 @@ namespace TimeOffBalance.SampleClient
 
             var balance = new Entity(TimeOffBalanceSchema.TableName)
             {
-                [TimeOffBalanceSchema.Agent] = new EntityReference("bookableresource", agentId),
-                [TimeOffBalanceSchema.TimeOffType] = new EntityReference("msdyn_timeofftype", timeOffTypeId),
                 [TimeOffBalanceSchema.AvailableHours] = availableBalanceHours,
                 [TimeOffBalanceSchema.Watermark] = timeOffBalanceSyncedThroughOn,
             };
@@ -99,6 +97,8 @@ namespace TimeOffBalance.SampleClient
             }
             else
             {
+                balance[TimeOffBalanceSchema.Agent] = new EntityReference("bookableresource", agentId);
+                balance[TimeOffBalanceSchema.TimeOffType] = new EntityReference("msdyn_timeofftype", timeOffTypeId);
                 balanceId = await client.CreateAsync(balance);
                 if (balanceId == Guid.Empty)
                 {

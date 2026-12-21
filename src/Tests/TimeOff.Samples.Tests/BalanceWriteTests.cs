@@ -53,14 +53,20 @@ namespace TimeOff.Samples.Tests
             Assert.AreEqual(balanceId, result.BalanceId);
             Assert.AreEqual(2, query.TopCount);
             Assert.AreEqual(0, query.Criteria.Conditions.Single(condition => condition.AttributeName == "statecode").Values[0]);
-            Assert.AreEqual(agentId, written.GetAttributeValue<EntityReference>(TimeOffBalanceSchema.Agent).Id);
-            Assert.AreEqual(typeId, written.GetAttributeValue<EntityReference>(TimeOffBalanceSchema.TimeOffType).Id);
             Assert.AreEqual(-8m, written.GetAttributeValue<decimal>(TimeOffBalanceSchema.AvailableHours));
             Assert.AreEqual(watermark, written.GetAttributeValue<DateTime>(TimeOffBalanceSchema.Watermark));
-            Assert.AreEqual(4, written.Attributes.Count);
             if (exists)
             {
                 Assert.AreEqual(balanceId, written.Id);
+                Assert.AreEqual(2, written.Attributes.Count);
+                Assert.IsFalse(written.Contains(TimeOffBalanceSchema.Agent));
+                Assert.IsFalse(written.Contains(TimeOffBalanceSchema.TimeOffType));
+            }
+            else
+            {
+                Assert.AreEqual(4, written.Attributes.Count);
+                Assert.AreEqual(agentId, written.GetAttributeValue<EntityReference>(TimeOffBalanceSchema.Agent).Id);
+                Assert.AreEqual(typeId, written.GetAttributeValue<EntityReference>(TimeOffBalanceSchema.TimeOffType).Id);
             }
 
             service.VerifyAll();

@@ -57,7 +57,7 @@ From the repository root, pass that file path as the only argument:
 dotnet run --project src\3rdPartyIntegration\Import\TimeOffBalance\TimeOffBalance.SampleClient.csproj -- src\3rdPartyIntegration\Import\TimeOffBalance\sample-input.json
 ```
 
-Use HRIS-calculated available hours such as `40.5`, `0`, or `-8` and a valid UTC timestamp ending in uppercase `Z`, such as `2026-10-09T10:17:15.0000000Z`. JSON input preserves the original timestamp text, requires the `Z` suffix, and validates it using the built-in date parser. Missing zones, numeric offsets (including `+00:00`), and invalid dates are rejected. Use the captured export checkpoint, not the current time at import or a timestamp from an unprocessed cycle.
+Use HRIS-calculated available hours such as `40.5`, `0`, or `-8` and a valid UTC timestamp ending in uppercase `Z`, such as `2026-10-09T10:17:15.0000000Z`. JSON input preserves the original timestamp text, requires the `Z` suffix, and validates it using the built-in date parser. Missing zones, numeric offsets (including `+00:00`), invalid dates, and future timestamps are rejected before authentication. The future check uses the host's current UTC clock; keep that clock accurate. Use the captured export checkpoint, not the current time at import or a timestamp from an unprocessed cycle.
 
 > [!WARNING]
 > A valid invocation writes a balance to the configured organization. Run only against an intended target and with an actual HRIS-calculated balance. The sample does not calculate balances or send requests to an HRIS.
@@ -65,6 +65,8 @@ Use HRIS-calculated available hours such as `40.5`, `0`, or `-8` and a valid UTC
 The command reports `Created` or `Updated`, the balance row ID, and the submitted watermark, not a read-back of the stored timestamp. Exit codes are `0` for success, `1` for an import failure, and `2` for invalid input. Missing or extra arguments, unreadable or malformed files, non-array JSON, empty or null arrays, null records, and missing or invalid required fields are rejected before authentication. There is no validation-only mode: valid input proceeds to import. Server validation errors, including strictly older watermarks, return exit code `1`; equal watermarks are accepted.
 
 Imports run sequentially and stop on the first failure. A record failure reports its one-based index and the number of completed records. Earlier writes are not rolled back, and a failed write's outcome can be unknown if its response was lost. Configuration or connection failures report zero completed records before any import begins. Read back affected rows and maintain per-pair completion state before retrying a partial batch.
+
+Repeated agent/type pairs in one input array are allowed and are not deduplicated. They are written in input order; at an equal watermark, the later successful write replaces the earlier amount. Normally send only the latest desired HRIS calculation for each pair. The included repeated-pair example demonstrates sequential updates, not an atomic batch.
 
 [Return to top](#in-this-article)
 
@@ -170,7 +172,7 @@ For each balance HRIS returns, the integration performs a **read-then-write**:
 1. **Read** up to two active (`statecode = 0`) `msdyn_wemtimeoffbalance` rows for this `agentId` and `timeOffTypeId`. If more than one active row matches, reject the import without writing and resolve the active duplicates.
 
 1. **Write**:
-  - If exactly one row exists, **update** it, setting `msdyn_availablebalancehours` and `msdyn_timeoffbalancesyncedthroughon` and resubmitting the same agent/type references.
+  - If exactly one row exists, **update** it, setting only `msdyn_availablebalancehours` and `msdyn_timeoffbalancesyncedthroughon`. The immutable agent/type references are not resubmitted.
   - If no row exists, **create** one, setting `msdyn_agent`, `msdyn_timeofftype`, `msdyn_availablebalancehours`, and `msdyn_timeoffbalancesyncedthroughon`.
 
 Inactive balances are retired history, not current balances. The importer leaves them untouched and creates a new active row when no active match exists; it never automatically reactivates or deletes a retired row. WEM's current-balance displays, create duplicate check, and canonical watermark query also exclude inactive rows. Within the active rows, canonical selection remains greatest synced-through watermark, then latest create time. Retirement does not change the equal-watermark or concurrency limitations below.

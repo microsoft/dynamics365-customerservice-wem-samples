@@ -45,12 +45,8 @@ namespace TimeOffBalance.SampleClient
                     .SetBasePath(AppContext.BaseDirectory)
                     .AddJsonFile("appSettings.json")
                     .Build();
-                var settings = new AppSettings
-                {
-                    ClientId = configuration["clientId"],
-                    RedirectUri = configuration["redirectUri"],
-                    DynamicsUrl = configuration["dynamicsUrl"],
-                };
+                var settings = new AppSettings();
+                configuration.Bind(settings);
                 if (!Guid.TryParse(settings.ClientId, out var appId) || appId == Guid.Empty ||
                     !Uri.TryCreate(settings.RedirectUri, UriKind.Absolute, out _) ||
                     !Uri.TryCreate(settings.DynamicsUrl, UriKind.Absolute, out var orgUri) ||
@@ -117,9 +113,10 @@ namespace TimeOffBalance.SampleClient
                     value,
                     CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out var result))
+                    out var result) ||
+                result > DateTimeOffset.UtcNow)
             {
-                throw new ArgumentException("timeOffBalanceSyncedThroughOn must be a UTC timestamp ending in Z.");
+                throw new ArgumentException("timeOffBalanceSyncedThroughOn must be a UTC timestamp ending in Z and not in the future.");
             }
 
             return result;
