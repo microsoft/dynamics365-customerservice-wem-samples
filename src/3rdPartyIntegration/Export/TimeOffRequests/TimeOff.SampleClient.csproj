@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <AdditionalFiles Include="..\..\..\..\stylecop.json" Link="stylecop.json" />
+    <InternalsVisibleTo Include="TimeOff.Samples.Tests" />
   </ItemGroup>
 
   <ItemGroup>
