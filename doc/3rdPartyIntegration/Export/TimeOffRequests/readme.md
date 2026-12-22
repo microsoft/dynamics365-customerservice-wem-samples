@@ -1,84 +1,108 @@
-﻿# Exporting Time off data from Dynamics 365 Workforce Management
+# Export time-off requests
 
 ## In this article
 
-- [Exporting Time off data from Dynamics 365 Workforce Management](#exporting-time-off-data-from-dynamics-365-workforce-management)
-  - [In this article](#in-this-article)
-  - [Introduction](#introduction)
-  - [Sample code](#sample-code)
-  - [Prerequisites](#prerequisites)
-  - [Update app config](#update-app-config)
-  - [Sample Data Setup](#sample-data-setup)
-    - [Enable required WEM features](#enable-required-wem-features)
-    - [Verify manager assignment](#verify-manager-assignment)
-    - [Define Time-Off types](#define-time-off-types)
-    - [Create Time-Off requests](#create-time-off-requests)
-    - [Act on Time-Off requests using manager login](#act-on-time-off-requests-using-manager-login)
-  - [Sample Code Overview](#sample-code-overview)
+- [Prerequisites](#prerequisites)
+- [Configure the sample](#configure-the-sample)
+- [Run the export sample](#run-the-export-sample)
+- [Complete an incremental synchronization cycle](#complete-an-incremental-synchronization-cycle)
+- [Failure recovery](#failure-recovery)
+- [Query and synchronization limitations](#query-and-synchronization-limitations)
 
-## Introduction
-
-This project is a .NET 9 console application designed to interact with Microsoft Dynamics 365 using both REST APIs and the Dataverse client SDK.
-It retrieves and displays data related to "Time Off Types" and "Time Off Requests."
-
-[Return to top](#in-this-article)
-
-## Sample code
-
-The sample code for this topic is located in the [GitHub code repository](https://github.com/microsoft/dynamics365-customerservice-wem-samples/tree/main/src/3rdPartyIntegration/Export/TimeOffRequests) in the **src/3rdPartyIntegration/Export/TimeOffRequests** folder.
-
-[Return to top](#in-this-article)
+Use this [standalone .NET console sample](../../../../src/3rdPartyIntegration/Export/TimeOffRequests/Program.cs) to export time-off requests from Dataverse for workforce management in Dynamics 365 Customer Service. The incremental export creates a JSON file for integration with your human resources information system (HRIS). The sample doesn't send data to your HRIS, calculate balances, or save synchronization checkpoints.
 
 ## Prerequisites
 
-In order to run this demo, you need the following prerequisites:
+- A target Dynamics 365 Customer Service environment with the WEM solution installed.
+- The .NET 9 SDK.
+- A Dataverse user account that supports interactive sign-in and has read access to time-off requests, time-off types, bookable resources, and users. Access to related records is required to retrieve joined employee, email, and time-off type information.
 
-- An active Dynamics 365 Customer Service org with Omnichannel installed. You must have administrator permissions for this org.
+## Configure the sample
 
- [Return to top](#in-this-article)
+Update [appSettings.json](../../../../src/3rdPartyIntegration/Export/TimeOffRequests/appSettings.json):
 
+| Key | Value |
+| --- | --- |
+| `clientId` | Microsoft Entra application ID allowed to call Dataverse using interactive OAuth. |
+| `redirectUri` | The registered redirect URI, for example `http://localhost`. |
+| `dynamicsUrl` | Your organization URL, for example `https://your-org.crm.dynamics.com/`. |
 
-## Update app config
+The sample configuration leaves `dynamicsUrl` empty. Set it to an HTTPS URL before running the sample; otherwise, configuration validation fails before authentication.
 
-Update your sample integration code config with the following values, in the `appSettings.json` file:
+The sample uses interactive OAuth authentication, not a tenant ID, certificate, or client secret. If you use a different app registration, configure its matching redirect URI and public-client authentication. The example application ID is public and isn't a credential.
 
-- **TenantId**: Azure Active Directory tenant id for client app registration.
-- **ClientId**: Azure Active Directory application (client) ID.
-- **CertThumbprint**: The certificate thumbprint for the generated cert.
-- **DynamicsUrl**: The Dynamics 365 organization url without a trailing slash ("/").
+This authentication approach demonstrates interactive access, not unattended production use. You might need to sign in again for each run. For a production integration, choose an appropriate Dataverse authentication method and implement HRIS processing and recovery.
 
-[Return to top](#in-this-article)
+## Run the export sample
 
-## Sample Data Setup
+From the repository root, run the following command. Replace the example timestamp with the checkpoint from the last fully processed export batch.
 
-### Enable required WEM features
-If not already done, enable required channels in `CSAC > Channels > Manage Channels`.   
+```powershell
+dotnet run --project src\3rdPartyIntegration\Export\TimeOffRequests\TimeOff.SampleClient.csproj -- --last-synced-through-utc 2026-10-01T00:00:00Z
+```
 
-### Verify manager assignment
-Ensure the user has a manager assigned in  `CSAC > User Management > [Select User] > Organization Information > Manager`.
-  > [!IMPORTANT]
-  > An user cannot raise a Time Off Request (TOR), without having a manager.
+Specify a valid UTC timestamp that ends in uppercase `Z` and isn't in the future. The sample rejects timestamps without a time zone and timestamps with numeric offsets, including `+00:00`, before authentication.
 
-### Define Time-Off types
-Add time-off types under `CSAC > Workforce Management > Time Management > Time-off Request Types`.
+An incremental export creates `timeoffrequests-<UTC timestamp>.json` in the current working directory. You can't specify a file name.
 
-### Create Time-Off requests
-Log in with few users and raise time-off requests under `Copilot Service Workspace > Workforce Management > Request Management`.
+The sample writes the export to a uniquely named temporary file, closes it, and then moves it to the final file name in the same directory. It doesn't overwrite existing files. If the final file already exists, the export fails.
 
-### Act on Time-Off requests using manager login
-Approve or deny requests under  `Copilot Service Workspace > Workforce Management > Request Management` using a **Manager** login.
+If the export fails, the sample attempts to delete only the temporary file created by that run. Process termination or a cleanup failure can leave a temporary file, but not a partially serialized final file.
 
-[Return to top](#in-this-article)
+The JSON output contains `syncedThroughOnUtc`, `timeOffTypes`, and `requests`. For an example, see [sample-export.json](sample-export.json).
 
-## Sample Code Overview
-The application shows how to use the [Dataverse client SDK](https://learn.microsoft.com/dotnet/api/microsoft.powerplatform.dataverse.client.serviceclient?view=dataverse-sdk-latest) to query for the Time Off Types and the Time Off Requests. The provided sample is a console application written in C#.
+The checkpoint is the latest Dataverse `modifiedon` timestamp returned by the query and is never earlier than the supplied cutoff. If no requests are returned, the checkpoint remains unchanged and `requests` is an empty array. If a returned request has no `modifiedon` value, the export fails.
 
-The sample code contains two methods under `DataverseClient.cs`.
+Requests include IDs, joined employee, user, and time-off type details, status, timestamps, hours, the full-day flag, and start and end times. Null fields stay null rather than becoming zero or empty text. `canceledOn` is nullable: it reads `msdyn_canceledon` only if returned by the Dataverse environment and isn't inferred from `modifiedon`. Request start and end values retain their Dataverse representation; don't infer an employee's time zone from this file. The type catalog selects only ID and name.
 
-- **GetTimeOffTypes**: Queries the `msdyn_timeofftype` table to get the list of defined Time Off types. Finally it prints it on the console.
-- **GetTimeOffRequests**: Queries the `msdyn_wemrequest` table to get the list of all time off requests. Additionally you can pass in a flag to get only approved requests. Finally it prints teh requests on the console.
+For compatibility, **running without arguments retains the original console demonstration**, listing time-off types and all time-off requests without creating a JSON export. Do not use that mode as an incremental synchronization cycle.
 
-> [!NOTE]
-> You can also use the OData Web API to retrieve the data from Dataverse. This is not shown in the sample application. More information on the Web API can be found [here](https://learn.microsoft.com/power-apps/developer/data-platform/webapi/overview).
+Exit codes are `0` for success, `1` for query/configuration/file failure, and `2` for invalid arguments. The underlying Dataverse client is disposed when the run exits.
 
-[Return to top](#in-this-article)
+> [!WARNING]
+> Exports can contain employee names, email addresses, and leave information. Protect files and processing ledgers using your organization's access, retention, and deletion policies. Do not commit real exports or organization configuration.
+
+## Complete an incremental synchronization cycle
+
+| Value | Meaning |
+| --- | --- |
+| T1: `lastSyncedThroughUtc` | Last completely processed request checkpoint; supplied as `--last-synced-through-utc`. |
+| T2: `syncedThroughOnUtc` | Greatest returned `modifiedon`, never earlier than T1; retained with the export batch. |
+| `timeOffBalanceSyncedThroughOn` | T2 attached to each calculated balance in the import JSON array. |
+| `msdyn_timeoffbalancesyncedthroughon` | Watermark stored with the imported Dataverse balance. |
+
+1. Load T1 from your integration's durable state.
+2. Export every page using T1; retain the completed file and T2. Export success alone is not synchronization success.
+3. Resolve every employee and time-off type mapping and process every request in HRIS. Deduplicate by Dataverse environment, request ID, and `modifiedon`; reconcile a cancellation against the previously processed request rather than deducting it again. Keep a durable per-request processing ledger.
+4. After processing the complete batch, calculate current balances for affected employee and time-off type combinations. Retain WEM IDs and T2 with each result; do not import intermediate calculations.
+5. [Import balances](../../Import/TimeOffBalance/readme.md#synchronization-checkpoints-and-recovery) with `timeOffBalanceSyncedThroughOn = T2`. Read back the amount and stored watermark, recording completion for each employee and time-off type combination.
+6. Only after all HRIS processing and required imports are confirmed, atomically persist T2 as the next T1.
+
+If no requests are returned, T2 remains T1. A WEM solution that supports equal-watermark writes accepts balance updates for HRIS-only accruals, corrections, and resets. Don't create a newer request timestamp for these updates.
+
+The watermark **doesn't identify an HRIS revision**. Process calculations, imports, and retries sequentially for each employee and time-off type combination across all integration instances. Preserve HRIS source ordering and prevent obsolete retries. A delayed, obsolete payload with the same watermark can overwrite a later correction. Neither the read-then-write process nor server-side watermark validation guarantees atomic concurrency control.
+
+## Failure recovery
+
+| Failure | Action |
+| --- | --- |
+| Query or file write fails | Keep T1; ignore temporary files and retry export. |
+| Mapping or HRIS processing fails | Keep T1; resume the retained batch using its processing ledger. |
+| Some imports succeed and another fails | Keep T1; retain completion state for each employee and time-off type combination and retry only unresolved, still-current work. Earlier writes are not rolled back. |
+| Import response is lost | Read back the same employee and time-off type combination. Compare both T2 and the expected amount. Different values require reconciliation, not a blind same-watermark retry. |
+| Stored watermark is newer than T2 | Stop replaying the old calculation and reconcile against the newer completed cycle. Do not substitute the current time to force acceptance. |
+| Checkpoint persistence fails | Recover from the retained batch and confirmed imports before persisting its T2. |
+
+## Query and synchronization limitations
+
+Incremental requests satisfy `requesttype = Timeoff`, `requeststatus = Approved OR Canceled`, and **`modifiedon > T1`**. Pending, in-review, and rejected requests are excluded. Results order by `modifiedon`, `createdon`, and request ID ascending. Both queries follow paging cookies and page numbers until `MoreRecords` is false, using the platform's default page size. Left-outer joins preserve requests when related values are unavailable; missing table privileges can still fail the query.
+
+This timestamp-based sample **isn't a lossless change feed or a snapshot**. Because the query uses strict `>` filtering without an overlapping interval, it can miss changes that share a completed checkpoint timestamp or become visible after that checkpoint. Approvals and cancellations can also occur while the export retrieves pages.
+
+Deduplication can't recover changes that the export never returned. If your production integration requires lossless synchronization, implement an appropriate change-tracking or reconciliation strategy in addition to this sample.
+
+Run local sample checks without authenticating or writing to Dataverse:
+
+```powershell
+dotnet test src\Tests\TimeOff.Samples.Tests\TimeOff.Samples.Tests.csproj
+```
